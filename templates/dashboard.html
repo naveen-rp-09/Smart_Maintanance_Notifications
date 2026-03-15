@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>📊 Smart Maintenance Dashboard</title>
+  <style>
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      margin: 0;
+      padding: 20px;
+      background: #f0f2f5;
+    }
+    h2, h3 { text-align: center; color: #2c3e50; }
+    .top-bar {
+      display: flex; justify-content: space-between; flex-wrap: wrap; margin-bottom: 20px;
+    }
+    .top-bar select,
+    .top-bar input[type="number"],
+    .top-bar input[type="date"],
+    .top-bar button {
+      margin: 5px; padding: 8px 12px; border-radius: 5px; border: 1px solid #ccc;
+    }
+    .top-bar button {
+      background-color: #3498db; color: white; border: none; cursor: pointer;
+    }
+    .top-bar button:hover { opacity: 0.9; }
+    table {
+      width: 100%; border-collapse: collapse; background: white; box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    }
+    th, td {
+      padding: 10px; text-align: center; border: 1px solid #ddd;
+    }
+    th { background-color: #2980b9; color: white; }
+    .high-alert { background-color: #ffe6e6; font-weight: bold; }
+    .hidden { display: none; }
+    .modal {
+      display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background-color: rgba(0,0,0,0.5); justify-content: center; align-items: center;
+    }
+    .modal-content {
+      background: #fff; padding: 30px; border-radius: 8px; text-align: center; width: 300px;
+    }
+    .modal-content input {
+      width: 90%; margin: 10px 0; padding: 8px;
+    }
+    .modal-content button {
+      padding: 10px 20px; background-color: #e74c3c; color: white; border: none; cursor: pointer;
+    }
+    .modal-content button:hover { background-color: #c0392b; }
+  </style>
+</head>
+<body>
+  <h2>📊 Smart Maintenance Dashboard</h2>
+  <div class="top-bar">
+    <div>
+      <label>Severity:
+        <select id="severityFilter">
+          <option value="">All</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+          <option value="Low">Low</option>
+        </select>
+      </label>
+      <label>Last (Hours):
+        <input type="number" id="timeFilter" min="0" />
+      </label>
+      <input type="date" id="historyDate" />
+    </div>
+    <div>
+      <button onclick="fetchData()">🔄 Refresh</button>
+      <button onclick="showModal()">⚠️ Manual Shutdown</button>
+      <button onclick="secureLogout()">🔒 Logout</button>
+      <button onclick="toggleSection('current')">✅ Current Data</button>
+      <button onclick="toggleSection('history')">📅 Historical Data</button>
+      <button onclick="toggleSection('events')">📋 Event Log</button>
+    </div>
+  </div>
+
+  <div id="currentSection">
+    <table id="data-table">
+      <thead>
+        <tr>
+          <th>Machine ID</th><th>Vibration</th><th>Temperature</th><th>RPM</th><th>Severity</th><th>Time</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div id="historySection" class="hidden">
+    <h3>📅 Data History</h3>
+    <table id="history-data-table">
+      <thead>
+        <tr>
+          <th>Machine ID</th><th>Vibration</th><th>Temperature</th><th>RPM</th><th>Severity</th><th>Time</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div id="eventLogSection" class="hidden">
+    <h3>📋 Shutdown/Restart Events (High Severity)</h3>
+    <table id="event-log-table">
+      <thead>
+        <tr>
+          <th>Machine ID</th><th>Event</th><th>Severity</th><th>Timestamp</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div id="alertModal" class="modal">
+    <div class="modal-content">
+      <p><strong>Manual Shutdown</strong></p>
+      <input type="text" id="machineId" placeholder="Machine ID" />
+      <input type="password" id="authPass" placeholder="Password" />
+      <button onclick="authenticate()">Submit</button>
+      <p id="authStatus"></p>
+    </div>
+  </div>
+
+  <script>
+    const BASE_URL = "http://127.0.0.1:5000";
+    const correctPassword = "admin123";
+
+async function fetchData() {
+  try {
+    const severity = document.getElementById("severityFilter").value;
+    const hours = document.getElementById("timeFilter").value;
+    let url = BASE_URL + "/api/all-data";
+    const params = new URLSearchParams();
+    if (severity) params.append("severity", severity);
+    if (hours && !isNaN(hours)) params.append("hours", hours);
+    if ([...params].length > 0) url += "?" + params.toString();
+
+    const res = await fetch(url);
+    const data = await res.json();
+
+    const tbody = document.querySelector("#data-table tbody");
+    tbody.innerHTML = "";
+    if (!Array.isArray(data) || data.length === 0) {
+      tbody.innerHTML = "<tr><td colspan='6'>No current data available.</td></tr>";
+      return;
+    }
+
+    data.reverse().forEach(row => {
+      const tr = document.createElement("tr");
+      if (row.severity === "High") tr.classList.add("high-alert");
+      tr.innerHTML = `
+        <td>${row.machine_id}</td>
+        <td>${row.vibration}</td>
+        <td>${row.temperature}</td>
+        <td>${row.rpm}</td>
+        <td>${row.severity}</td>
+        <td>${row.timestamp}</td>`;
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    console.error("Error fetching current data:", err);
+  }
+}
+
+
+    async function fetchHistoryByDate() {
+      const date = document.getElementById("historyDate").value;
+      if (!date) return alert("Please select a date.");
+      const res = await fetch(`${BASE_URL}/api/history?date=${date}`);
+      const data = await res.json();
+      const tbody = document.querySelector("#history-data-table tbody");
+      tbody.innerHTML = "";
+      data.reverse().forEach(row => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${row.machine_id}</td>
+          <td>${row.vibration}</td>
+          <td>${row.temperature}</td>
+          <td>${row.rpm}</td>
+          <td>${row.severity}</td>
+          <td>${row.timestamp}</td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+async function fetchEventLog() {
+  try {
+    const res = await fetch(`${BASE_URL}/api/event-log`);
+    const events = await res.json();
+    const tbody = document.querySelector("#event-log-table tbody");
+    tbody.innerHTML = "";
+
+    if (!Array.isArray(events) || events.length === 0) {
+      tbody.innerHTML = "<tr><td colspan='4'>No high severity events logged.</td></tr>";
+      return;
+    }
+
+    events.forEach(e => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${e.machine_id}</td>
+        <td>${e.event}</td>
+        <td>${e.severity || "High"}</td>
+        <td>${e.timestamp}</td>`;
+      tbody.appendChild(tr);
+    });
+  } catch (err) {
+    console.error("Failed to fetch event log:", err);
+    document.querySelector("#event-log-table tbody").innerHTML = "<tr><td colspan='4'>Error fetching event log.</td></tr>";
+  }
+}
+
+
+function toggleSection(section) {
+  const sections = {
+    current: "currentSection",
+    history: "historySection",
+    events: "eventLogSection"
+  };
+
+  // Hide all sections
+  Object.values(sections).forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.add("hidden");
+  });
+
+  // Show selected section
+  const targetId = sections[section];
+  const targetEl = document.getElementById(targetId);
+  if (targetEl) targetEl.classList.remove("hidden");
+
+  // Load corresponding data
+  if (section === "current") fetchData();
+  if (section === "history") fetchHistoryByDate();
+  if (section === "events") fetchEventLog();
+}
+
+
+    function showModal() {
+      document.getElementById("alertModal").style.display = "flex";
+    }
+
+    function authenticate() {
+      const pass = document.getElementById("authPass").value;
+      const machineId = document.getElementById("machineId").value;
+      const status = document.getElementById("authStatus");
+      if (pass === correctPassword && machineId.trim()) {
+        triggerShutdown(machineId.trim());
+        status.textContent = "✅ Shutdown initiated!";
+        setTimeout(() => {
+          document.getElementById("alertModal").style.display = "none";
+          document.getElementById("authPass").value = "";
+          document.getElementById("machineId").value = "";
+          status.textContent = "";
+        }, 2000);
+      } else {
+        status.textContent = "❌ Invalid password or Machine ID.";
+      }
+    }
+
+    async function triggerShutdown(machineId) {
+      const res = await fetch(BASE_URL + "/api/manual-shutdown", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ machine_id: machineId, password: correctPassword })
+      });
+      const result = await res.json();
+      alert(result.status === "success" ? `✅ Machine ${machineId} shutdown` : `❌ Failed: ${result.reason}`);
+    }
+
+    function secureLogout() {
+      const pass = prompt("Enter password to logout:");
+      if (pass === correctPassword) {
+        fetch(BASE_URL + "/logout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: pass })
+        }).then(() => window.location.href = "/");
+      } else {
+        alert("❌ Incorrect password.");
+      }
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      fetchData();
+      setInterval(fetchData, 10000);
+["severityFilter", "timeFilter"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    if (document.getElementById("currentSection").classList.contains("hidden") === false) {
+      fetchData();
+    }
+  });
+});
+
+      document.getElementById("historyDate").addEventListener("change", fetchHistoryByDate);
+    });
+  </script>
+</body>
+</html>
